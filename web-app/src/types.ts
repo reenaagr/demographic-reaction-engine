@@ -1,3 +1,8 @@
+// Shape of one persona record as returned by GET /api/react in the
+// `agents` array. The backend trims the full Nemotron persona down to
+// only the fields the UI renders, plus the LLM-derived score+quote and
+// the server-side bucket assignments (incomeBracket/occupationCategory/
+// ethnicity) so the frontend never has to classify.
 export interface Agent {
   id: string;
   name: string;
@@ -10,15 +15,29 @@ export interface Agent {
   region: 'Northeast' | 'Midwest' | 'South' | 'West';
   city: string;
   maritalStatus: 'Single' | 'Married' | 'Divorced' | 'Widowed' | 'Separated';
-  persona: string; // Nemotron persona narrative
-  culturalBackground: string; // Nemotron cultural_background narrative
-  professionalPersona: string; // Nemotron professional_persona narrative
-  statement: string; // Brief bio statement
-  income: number; // Annual income in USD
+  persona: string;
+  incomeBracket: 'Under $25K' | '$25K-$50K' | '$50K-$100K' | '$100K-$150K' | '$150K+';
+  occupationCategory:
+    | 'Professional / Technical'
+    | 'Management / Business'
+    | 'Service'
+    | 'Sales / Office'
+    | 'Trades / Construction / Maintenance'
+    | 'Production / Transport'
+    | 'Not in Workforce / Retired';
+  ethnicity:
+    | 'White'
+    | 'Black / African-American'
+    | 'Hispanic / Latino'
+    | 'Asian / Pacific Islander'
+    | 'Native American'
+    | 'Multiracial / Other';
+  score: number;
+  quote: string;
 }
 
 export interface DimensionEvaluation {
-  score: number; // Stance score from -100 (Strongly Oppose / Hate) to +100 (Strongly Favor / Love)
+  score: number; // -100 (oppose) … +100 (favor)
   concerns: string[];
   benefits: string[];
 }
@@ -30,7 +49,7 @@ export interface VerbatimQuote {
   maritalStatus: string;
   occupation: string;
   state: string;
-  sentiment: number; // -100 to 100
+  sentiment: number;
   quote: string;
 }
 
@@ -39,67 +58,30 @@ export interface EvaluationResult {
   tagline: string;
   category: string;
   synthesis: {
-    overallScore: number; // -100 to 100
+    overallScore: number;
     summary: string;
     keyTakeaway: string;
-    winners: string; // segments that love it
-    losers: string;  // segments that hate it
+    winners: string;
+    losers: string;
   };
-  // Segment-level evaluations across Nemotron-native and derived dimensions
-  ageGroup: {
-    '18-24': DimensionEvaluation;
-    '25-34': DimensionEvaluation;
-    '35-44': DimensionEvaluation;
-    '45-54': DimensionEvaluation;
-    '55-64': DimensionEvaluation;
-    '65+': DimensionEvaluation;
-  };
-  education: {
-    'High School or less': DimensionEvaluation;
-    'Some College / Associate': DimensionEvaluation;
-    'Bachelor\'s Degree': DimensionEvaluation;
-    'Postgraduate / Advanced': DimensionEvaluation;
-  };
-  region: {
-    'Northeast': DimensionEvaluation;
-    'Midwest': DimensionEvaluation;
-    'South': DimensionEvaluation;
-    'West': DimensionEvaluation;
-  };
-  gender: {
-    'Male': DimensionEvaluation;
-    'Female': DimensionEvaluation;
-  };
-  maritalStatus: {
-    'Single': DimensionEvaluation;
-    'Married': DimensionEvaluation;
-    'Divorced': DimensionEvaluation;
-    'Widowed': DimensionEvaluation;
-    'Separated': DimensionEvaluation;
-  };
-  income: {
-    'Under $25K': DimensionEvaluation;
-    '$25K-$50K': DimensionEvaluation;
-    '$50K-$100K': DimensionEvaluation;
-    '$100K-$150K': DimensionEvaluation;
-    '$150K+': DimensionEvaluation;
-  };
-  occupationCategory: {
-    'Professional / Technical': DimensionEvaluation;
-    'Management / Business': DimensionEvaluation;
-    'Service': DimensionEvaluation;
-    'Sales / Office': DimensionEvaluation;
-    'Trades / Construction / Maintenance': DimensionEvaluation;
-    'Production / Transport': DimensionEvaluation;
-    'Not in Workforce / Retired': DimensionEvaluation;
-  };
-  ethnicity: {
-    'White': DimensionEvaluation;
-    'Black / African-American': DimensionEvaluation;
-    'Hispanic / Latino': DimensionEvaluation;
-    'Asian / Pacific Islander': DimensionEvaluation;
-    'Native American': DimensionEvaluation;
-    'Multiracial / Other': DimensionEvaluation;
-  };
+  ageGroup: Record<Agent['ageGroup'], DimensionEvaluation>;
+  education: Record<Agent['education'], DimensionEvaluation>;
+  region: Record<Agent['region'], DimensionEvaluation>;
+  gender: Record<Agent['gender'], DimensionEvaluation>;
+  maritalStatus: Record<Agent['maritalStatus'], DimensionEvaluation>;
+  income: Record<Agent['incomeBracket'], DimensionEvaluation>;
+  occupationCategory: Record<Agent['occupationCategory'], DimensionEvaluation>;
+  ethnicity: Record<Agent['ethnicity'], DimensionEvaluation>;
   verbatims: VerbatimQuote[];
+}
+
+export interface ReactionResponse {
+  pitch: string;
+  result: EvaluationResult;
+  agents: Agent[];
+}
+
+export interface MetaResponse {
+  totalAgents: number;
+  maxAgentsPerRequest: number;
 }

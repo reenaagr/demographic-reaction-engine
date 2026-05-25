@@ -1,15 +1,14 @@
 import React, { useState, useMemo } from 'react';
-import { Agent, EvaluationResult } from '../types';
-import { Search, Filter, RefreshCw, User, Mail, MapPin, Book, Heart, Smile, HelpCircle } from 'lucide-react';
-import { generateAgentQuote } from '../utils/evaluationMapper';
+import { Agent } from '../types';
+import { Search, RefreshCw, User, MapPin, Book, Heart } from 'lucide-react';
 
 interface AgentDirectoryProps {
   agents: Agent[];
   agentScores: Record<string, number>;
-  result: EvaluationResult;
+  agentQuotes?: Record<string, string>;
 }
 
-export const AgentDirectory: React.FC<AgentDirectoryProps> = ({ agents, agentScores, result }) => {
+export const AgentDirectory: React.FC<AgentDirectoryProps> = ({ agents, agentScores, agentQuotes }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMarital, setFilterMarital] = useState<string>('all');
   const [filterRegion, setFilterRegion] = useState<string>('all');
@@ -275,7 +274,7 @@ export const AgentDirectory: React.FC<AgentDirectoryProps> = ({ agents, agentSco
                 <div className="mt-4 bg-indigo-50 border border-indigo-200 text-indigo-800 p-4 rounded text-xs leading-relaxed">
                   <span className="text-[10px] uppercase tracking-widest text-indigo-600 font-mono font-bold block">Interview Quote Transcript</span>
                   <p className="leading-relaxed italic text-indigo-800 mt-1">
-                    "{generateAgentQuote(selectedAgent, result, agentScores[selectedAgent.id] ?? 0)}"
+                    "{agentQuotes?.[selectedAgent.id] || selectedAgent.quote || 'No verbatim recorded for this persona.'}"
                   </p>
                 </div>
               </div>

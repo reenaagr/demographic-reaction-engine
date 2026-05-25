@@ -2,68 +2,110 @@
 
 Test how the US population would react to a startup pitch, ad headline, product page, YouTube video, or policy proposal — before you ship it. The engine simulates a representative cross-section of America by combining Google Gemini with the **NVIDIA Nemotron-Personas-USA** dataset (synthetic personas grounded in US Census distributions for age, gender, education, occupation, marital status, city, and state).
 
-Submit any copy or URL and the app returns a population-scale reaction: an overall stance score, per-segment breakdowns across five demographic dimensions, a histogram of where individual agents land on the support/oppose spectrum, a heatmap of demographic archetypes, raw verbatim quotes, and a browsable directory of every simulated agent and their personal score.
+Submit any copy or URL and the app fans out one Gemini call per simulated persona, then aggregates the reactions into: an overall stance score, per-segment breakdowns across eight demographic dimensions (age, education, region, gender, marital status, income, occupation category, ethnicity), a histogram of where individual agents land on the support/oppose spectrum, a heatmap of demographic archetypes, raw verbatim quotes, and a browsable directory of every simulated agent with the score and quote they personally produced.
+
+## Repository layout
+
+```
+backend/                  FastAPI backend (Python)
+  server.py               POST /api/react fan-out + static SPA serving in prod
+  requirements.txt        Python dependencies
+  scripts/                Data-prep scripts (fetch_nemotron.py)
+  .env.example            Sample env file (copy to .env)
+
+web-app/                  React + Vite frontend (TypeScript)
+  src/App.tsx             Orchestrates pitch submission, fetch, render
+  src/components/         Hero, InputConsole, LoadingState, ErrorBanner,
+                          StanceDistribution, ExecutionSummary, VerbatimGrid,
+                          ArchetypeHeatmap, AgentDirectory, Footer
+  src/data/               Nemotron persona JSON + persona sampler
+  src/utils/              evaluationMapper.ts (per-agent → dimension aggregation)
+  vite.config.ts          Dev proxy forwards /api → backend
+
+Dockerfile                Multi-stage build: Node → Vite build → Python runtime
+deploy.sh                 Manual Cloud Run deploy (Secret Manager + gcloud run)
+```
 
 ## How it works
 
-1. **Persona pool** — On startup the frontend loads the 13,354 personas shipped in [src/data/nemotron-agents.json](src/data/nemotron-agents.json) (a working-age sample drawn from the Nemotron dimensions; see [Dataset manipulations](#dataset-manipulations) below). You pick a subset size (100 up to the full pool) at simulation time.
-2. **Pitch submission** — You paste copy or a URL into the input console. If a URL is detected, [server.ts](server.ts) scrapes the page title, meta description, and stripped body text (up to 2 URLs, 6s timeout each) and feeds the extracted context into the Gemini prompt.
-3. **Segmented reaction** — The server calls Gemini with a strict JSON response schema covering five Nemotron-native dimensions (age group, education, region, gender, marital status). For each segment Gemini returns a stance score from -100 to +100, plus 2–3 concerns and 2–3 benefits. It also returns an overall synthesis (winners, losers, key takeaway) and 12–14 verbatim quotes from invented individuals.
-4. **Per-agent scoring** — [src/utils/evaluationMapper.ts](src/utils/evaluationMapper.ts) collapses the segment scores into a single number per agent using a weighted blend (education 30%, age 25%, region 20%, gender 15%, marital status 10%) plus a deterministic per-agent variance derived from the agent ID, so the same agent always lands in roughly the same place across reloads.
+1. **Persona pool** — On startup the frontend loads the personas shipped in [web-app/src/data/nemotron-agents.json](web-app/src/data/nemotron-agents.json) (a working-age sample drawn from the Nemotron dimensions; see [Dataset manipulations](#dataset-manipulations) below). You pick a subset size (100 up to the full pool) at simulation time via the slider in [InputConsole.tsx](web-app/src/components/InputConsole.tsx).
+2. **Pitch submission** — You paste copy or a URL into the input console. The frontend snapshots the sampled agent IDs and POSTs `{ pitch, agentIds }` to `/api/react`. If a URL is detected, [backend/server.py](backend/server.py) scrapes the page title, meta description, and stripped body text (up to 2 URLs, 6s timeout each) and prepends the extracted context into the per-agent prompt.
+3. **Per-agent fan-out** — The backend issues **one Gemini call per persona** (model `gemini-3.5-flash`, temperature 0.85) in parallel, bounded by an asyncio semaphore (default 25, override via `AGENT_FANOUT_CONCURRENCY`). Each call ships that persona's full Nemotron narrative (name, age, gender, city/state, region, education, occupation, marital status, income, and the persona/cultural/professional narratives) and asks the model to role-play that specific individual. The structured JSON response returns a single `score` (-100 to +100), a 1–3 sentence first-person `quote`, plus 1–3 `concerns` and 1–3 `benefits`. Per-agent failures degrade gracefully (score 0, empty quote) rather than failing the whole run.
+4. **Dimension aggregation** — [web-app/src/utils/evaluationMapper.ts](web-app/src/utils/evaluationMapper.ts) is the single source of truth for derived views. It buckets the per-agent reactions into eight demographic dimensions — age group, education, region, gender, marital status, income bracket, occupation category, and ethnicity (inferred from the persona's cultural background narrative). For each bucket it averages the per-agent scores and surfaces the most frequently mentioned concerns and benefits. It also generates the executive synthesis (winners/losers narrative, key takeaway, polarization summary) from the same per-agent reactions.
 5. **Visualization** — The frontend then renders:
-   - **Stance distribution histogram** — [src/components/StanceDistribution.tsx](src/components/StanceDistribution.tsx) bins all agents into 20 stance buckets from strong oppose to strong support.
-   - **Executive summary** — [src/components/ExecutionSummary.tsx](src/components/ExecutionSummary.tsx) shows overall score, support rate, oppose rate, polarization index, and Gemini's narrative summary.
-   - **Verbatim stream** — Six of Gemini's raw quotes, color-coded by sentiment.
-   - **Archetype heatmap** — [src/components/ArchetypeHeatmap.tsx](src/components/ArchetypeHeatmap.tsx) crosstabs demographic segments against stance.
-   - **Agent directory** — [src/components/AgentDirectory.tsx](src/components/AgentDirectory.tsx) lists every individual agent with their bio, score, and a procedurally generated quote tailored to their demographics.
+   - **Stance distribution histogram** — [StanceDistribution.tsx](web-app/src/components/StanceDistribution.tsx) bins all agents into 20 stance buckets from strong oppose to strong support.
+   - **Executive summary** — [ExecutionSummary.tsx](web-app/src/components/ExecutionSummary.tsx) shows overall score, support rate, oppose rate, polarization index, and the derived narrative summary.
+   - **Verbatim grid** — [VerbatimGrid.tsx](web-app/src/components/VerbatimGrid.tsx) shows six raw Gemini quotes spread across the score range, color-coded by sentiment.
+   - **Archetype heatmap** — [ArchetypeHeatmap.tsx](web-app/src/components/ArchetypeHeatmap.tsx) crosstabs demographic segments against stance.
+   - **Agent directory** — [AgentDirectory.tsx](web-app/src/components/AgentDirectory.tsx) lists every individual agent with their bio, their actual per-agent score, and the verbatim quote Gemini returned for them.
 
 ## Run locally
 
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) 18 or newer
+- Python 3.12 or newer
 - A [Google Gemini API key](https://aistudio.google.com/app/apikey)
 
 ### 1. Install dependencies
 
 ```bash
-npm install
+# Frontend
+cd web-app && npm install && cd ..
+
+# Backend
+cd backend && pip install -r requirements.txt && cd ..
 ```
 
 ### 2. Configure environment variables
 
-Copy the example env file and fill in your Gemini API key:
+Copy the example env file in `backend/` and fill in your Gemini API key:
 
 ```bash
-cp .env.example .env
+cp backend/.env.example backend/.env
 ```
 
-Then edit [.env](.env) and set:
+Then edit [backend/.env](backend/.env) and set:
 
 ```
 GEMINI_API_KEY="your-gemini-api-key-here"
 APP_URL="http://localhost:3000"
 ```
 
+Optional tuning:
+
+- `PORT` — overrides the FastAPI listen port (default `3000`).
+- `AGENT_FANOUT_CONCURRENCY` — max concurrent Gemini calls during fan-out (default `25`). Raise for higher throughput, lower if you hit rate limits.
+
 ### 3. (Optional) Refresh the persona dataset
 
-The repo already ships with [src/data/nemotron-agents.json](src/data/nemotron-agents.json). To re-fetch a fresh balanced sample of 20,000 personas from the NVIDIA Nemotron-Personas-USA dataset via the HuggingFace datasets-server API, run:
+The repo already ships with [web-app/src/data/nemotron-agents.json](web-app/src/data/nemotron-agents.json). To re-fetch a fresh balanced sample of 20,000 personas from the NVIDIA Nemotron-Personas-USA dataset via the HuggingFace datasets-server API, run from the repo root:
 
 ```bash
-npm run fetch-data
+python backend/scripts/fetch_nemotron.py
 ```
 
-### 4. Start the dev server
+The output is always written to `web-app/src/data/nemotron-agents.json`.
+
+### 4. Start the dev servers (two terminals)
+
+Backend (FastAPI on port 3000):
 
 ```bash
-npm run dev
+cd backend && python server.py
 ```
 
-The server starts on [http://localhost:3000](http://localhost:3000) with Vite middleware for hot reload of the React frontend.
+Frontend (Vite dev server on port 5173, proxies `/api` to the backend):
+
+```bash
+cd web-app && npm run dev
+```
+
+Open the URL printed by Vite (typically [http://localhost:5173](http://localhost:5173)).
 
 ## Dataset manipulations
 
-The shipped [src/data/nemotron-agents.json](src/data/nemotron-agents.json) is the upstream Nemotron-Personas-USA sample with two local modifications applied:
+The shipped [web-app/src/data/nemotron-agents.json](web-app/src/data/nemotron-agents.json) is the upstream Nemotron-Personas-USA sample with two local modifications applied:
 
 ### Minors removed
 
@@ -105,26 +147,45 @@ Agents with `occupation` = `"Not in Workforce"` or `"No Occupation"` are matched
 - A handful of agents in the upstream dataset list high-credential occupations (Physician, Lawyer) with only HS or Bachelor's education. Because the matcher honors the education bucket, those agents get lower incomes than typical for their stated occupation — the inconsistency is in the input, not the lookup.
 - ACS PUMS is U.S.-only. Puerto Rico is included (state FIPS 72).
 
-## Scripts
+## Commands
+
+### Backend (`cd backend`)
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Run the Express + Vite dev server on port 3000 |
-| `npm run build` | Build the frontend with Vite and bundle the server with esbuild into `dist/` |
-| `npm start` | Run the production build from `dist/server.cjs` |
-| `npm run lint` | Type-check the project with `tsc --noEmit` |
-| `npm run clean` | Remove the `dist/` directory and any built `server.js` |
-| `npm run fetch-data` | Re-fetch the Nemotron personas dataset |
+| `python server.py` | Run FastAPI on port 3000 (or `$PORT`) |
+| `pip install -r requirements.txt` | Install Python deps |
+| `python scripts/fetch_nemotron.py` | Re-fetch the Nemotron personas dataset |
+
+### Frontend (`cd web-app`)
+
+| Command | Purpose |
+| --- | --- |
+| `npm install` | Install Node deps |
+| `npm run dev` | Vite dev server (proxies `/api` → backend) |
+| `npm run build` | Production build into `web-app/dist/` |
+| `npm run preview` | Serve the production bundle for a quick check |
+| `npm run lint` | Type-check with `tsc --noEmit` |
+
+### Production
+
+```bash
+# Build the frontend, then run the backend (which serves dist/ as static)
+cd web-app && npm run build && cd ..
+cd backend && python server.py
+```
+
+Or use the Dockerfile (multi-stage build that produces a single image with the built frontend embedded in the Python runtime).
 
 ## Project layout
 
-- [server.ts](server.ts) — Express server exposing `POST /api/react`, which scrapes any URLs in the pitch, calls Gemini with a structured response schema, and returns the aggregated reaction.
-- [src/App.tsx](src/App.tsx) — Top-level React component that orchestrates the pitch submission flow and renders the dashboard.
-- [src/data/personaGenerator.ts](src/data/personaGenerator.ts) — Loads the Nemotron personas JSON and returns a session-stable shuffled subsample.
-- [src/utils/evaluationMapper.ts](src/utils/evaluationMapper.ts) — Maps Gemini's segment-level results onto individual agents and synthesizes per-agent quotes.
-- [src/components/](src/components/) — The five dashboard panels (input console, stance distribution, executive summary, archetype heatmap, agent directory).
-- [scripts/fetch-nemotron.ts](scripts/fetch-nemotron.ts) — One-off script to refresh the persona dataset from HuggingFace.
-- [vite.config.ts](vite.config.ts) — Vite + Tailwind + React plugin configuration.
+- [backend/server.py](backend/server.py) — FastAPI server exposing `POST /api/react`. Accepts `{ pitch, agentIds }`, scrapes any URLs in the pitch (up to 2), fans out one `gemini-3.5-flash` call per persona behind a configurable concurrency semaphore, and returns `{ pitch, reactions: [{ agentId, score, quote, concerns, benefits }] }`. Also serves the built React SPA from `dist/` (Docker) or `../web-app/dist` (local) in production.
+- [web-app/src/App.tsx](web-app/src/App.tsx) — Top-level React component. Snapshots the sampled agents at submit time, sends their IDs to the backend, and renders the dashboard from the returned reactions.
+- [web-app/src/data/personaGenerator.ts](web-app/src/data/personaGenerator.ts) — Loads the Nemotron personas JSON and returns a session-stable shuffled subsample (seed rotates each minute).
+- [web-app/src/utils/evaluationMapper.ts](web-app/src/utils/evaluationMapper.ts) — Aggregates per-agent reactions into the eight-dimension `EvaluationResult` consumed by the dashboard, picks the verbatim sample, and derives the executive narrative.
+- [web-app/src/components/](web-app/src/components/) — Dashboard panels: [Hero](web-app/src/components/Hero.tsx), [InputConsole](web-app/src/components/InputConsole.tsx), [LoadingState](web-app/src/components/LoadingState.tsx), [ErrorBanner](web-app/src/components/ErrorBanner.tsx), [StanceDistribution](web-app/src/components/StanceDistribution.tsx), [ExecutionSummary](web-app/src/components/ExecutionSummary.tsx), [VerbatimGrid](web-app/src/components/VerbatimGrid.tsx), [ArchetypeHeatmap](web-app/src/components/ArchetypeHeatmap.tsx), [AgentDirectory](web-app/src/components/AgentDirectory.tsx), [Footer](web-app/src/components/Footer.tsx).
+- [backend/scripts/fetch_nemotron.py](backend/scripts/fetch_nemotron.py) — One-off script to refresh the persona dataset from HuggingFace.
+- [web-app/vite.config.ts](web-app/vite.config.ts) — Vite + Tailwind + React plugin configuration (includes the `/api` dev proxy, defaulting to `BACKEND_URL` or `http://localhost:3000`).
 
 ## Example inputs to try
 
@@ -135,6 +196,8 @@ Agents with `occupation` = `"Not in Workforce"` or `"No Occupation"` are matched
 
 ## Troubleshooting
 
-- **`GEMINI_API_KEY environment variable is required`** — Make sure you created a `.env` file (not `.env.local`) in the project root and that `npm run dev` was restarted after the change.
-- **Port 3000 already in use** — Stop the other process or run with a different port via the `PORT` env var (e.g. `PORT=4000 npm run dev`), which [server.ts](server.ts) reads from `process.env.PORT`.
-- **URL scraping returns empty content** — Some sites block bots; the model is instructed to fall back to its own world knowledge using the URL path, brand patterns, or video ID when scraping fails.
+- **`GEMINI_API_KEY environment variable is required`** — Make sure you created a `backend/.env` file (not `.env.local`) and that the backend process was restarted after the change.
+- **Port 3000 already in use** — Stop the other process or run with a different port via the `PORT` env var (e.g. `PORT=4000 python server.py`), then set `BACKEND_URL=http://localhost:4000` before `npm run dev` so the Vite proxy points at the new port.
+- **Simulations are slow at high agent counts** — Each agent is one Gemini call. At 1,000 agents with the default concurrency of 25, expect ~40 sequential rounds of LLM latency. Raise `AGENT_FANOUT_CONCURRENCY` if your quota allows, or lower the population sample size.
+- **Hitting Gemini rate limits** — Lower `AGENT_FANOUT_CONCURRENCY` (e.g. `AGENT_FANOUT_CONCURRENCY=10 python server.py`). The backend logs the success/total ratio after each run so you can see how many calls were rejected.
+- **URL scraping returns empty content** — Some sites block bots; the per-agent prompts include the raw URL so the model can fall back to its own world knowledge using the URL path, brand patterns, or video ID when scraping fails.

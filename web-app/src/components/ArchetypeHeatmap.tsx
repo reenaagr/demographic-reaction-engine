@@ -1,12 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { Agent, EvaluationResult } from '../types';
-import { Layers, ChevronRight, UserPlus, HelpCircle } from 'lucide-react';
-import { generateAgentQuote, incomeBracketOf, occupationCategoryOf, ethnicityOf } from '../utils/evaluationMapper';
+import { Layers, ChevronRight, HelpCircle } from 'lucide-react';
 
 interface ArchetypeHeatmapProps {
   agents: Agent[];
   agentScores: Record<string, number>;
   result: EvaluationResult;
+  agentQuotes?: Record<string, string>;
 }
 
 type DimensionType = 'gender' | 'ageGroup' | 'education' | 'region' | 'maritalStatus' | 'income' | 'occupationCategory' | 'ethnicity';
@@ -34,13 +34,11 @@ const dimensionOptions: Record<DimensionType, string[]> = {
 };
 
 function dimensionValueOf(agent: Agent, dim: DimensionType): string {
-  if (dim === 'income') return incomeBracketOf(agent);
-  if (dim === 'occupationCategory') return occupationCategoryOf(agent);
-  if (dim === 'ethnicity') return ethnicityOf(agent);
+  if (dim === 'income') return agent.incomeBracket;
   return agent[dim] as string;
 }
 
-export const ArchetypeHeatmap: React.FC<ArchetypeHeatmapProps> = ({ agents, agentScores, result }) => {
+export const ArchetypeHeatmap: React.FC<ArchetypeHeatmapProps> = ({ agents, agentScores, result, agentQuotes }) => {
   const [rowDim, setRowDim] = useState<DimensionType>('education');
   const [colDim, setColDim] = useState<DimensionType>('region');
   const [selectedCell, setSelectedCell] = useState<{ row: string; col: string } | null>(null);
@@ -432,7 +430,7 @@ export const ArchetypeHeatmap: React.FC<ArchetypeHeatmapProps> = ({ agents, agen
                   <div className="mt-4 space-y-1 bg-indigo-50 border border-indigo-200 text-indigo-800 p-4 rounded text-xs leading-relaxed">
                     <span className="text-[10px] uppercase tracking-widest text-indigo-600 font-mono font-bold block">Verbatim Interview Quote</span>
                     <p className="leading-relaxed italic text-indigo-800 mt-1">
-                      "{generateAgentQuote(activeAgent, result, agentScores[activeAgent.id] ?? 0)}"
+                      "{agentQuotes?.[activeAgent.id] || activeAgent.quote || 'No verbatim recorded for this persona.'}"
                     </p>
                   </div>
                 </div>

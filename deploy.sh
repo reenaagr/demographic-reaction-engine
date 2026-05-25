@@ -21,15 +21,15 @@ REGION="${REGION:-us-central1}"
 SERVICE="${SERVICE:-demographic-reaction-engine}"
 SECRET_NAME="${SECRET_NAME:-gemini-api-key}"
 
-if [[ -z "${GEMINI_API_KEY:-}" && -f .env ]]; then
+if [[ -z "${GEMINI_API_KEY:-}" && -f backend/.env ]]; then
   set -a
   # shellcheck disable=SC1091
-  source .env
+  source backend/.env
   set +a
 fi
 
 if [[ -z "${GEMINI_API_KEY:-}" ]]; then
-  echo "GEMINI_API_KEY is not set. Put it in .env or export it before running." >&2
+  echo "GEMINI_API_KEY is not set. Put it in backend/.env or export it before running." >&2
   exit 1
 fi
 
